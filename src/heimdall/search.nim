@@ -1057,6 +1057,13 @@ func clearKillers(self: SearchManager, ply: int) {.inline.} =
         self.histories.killerMoves[ply][i] = nullMove()
 
 
+func fpProb(likelihood: static float64): uint64 {.compileTime.} =
+    ## Return the fixed-point equivalent of the given probability
+    ## (clamped between 0 and 1) for comparisons with integer values
+    ## such as zobrist keys. Assumes a uniform distribution
+    return round(uint64.high().float64 * likelihood.clamp(0.0, 1.0)).uint64
+
+
 proc search(self: var SearchManager, depth, ply: int, alpha, beta: Score, isPV, root: static bool, cutNode: bool, excluded=nullMove()): Score {.discardable, gcsafe.} =
     ## Negamax search with various optimizations and features
     assert alpha < beta
@@ -1326,8 +1333,12 @@ proc search(self: var SearchManager, depth, ply: int, alpha, beta: Score, isPV, 
             if isNotMated and move.isQuiet() and lmrDepth <= FP_DEPTH_LIMIT and staticEval + margin <= alpha:
                 # Futility pruning: If a (quiet) move cannot meaningfully improve alpha, prune it from the
                 # tree
-                inc(seenMoves)
-                continue
+                if self.board.zobristKey.uint64 >= fpProb(0.99):
+                    # Dropout-style skip: we use the zobrist key as a pseudorandom
+                    # number to compare against and skip futility pruning about 1%
+                    # of the time
+                    inc(seenMoves)
+                    continue
         when not root:
             if isNotMated:
                 const
